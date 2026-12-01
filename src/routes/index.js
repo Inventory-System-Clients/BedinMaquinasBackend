@@ -23,6 +23,7 @@ import assistenteIaRoutes from "./assistenteIa.routes.js";
 import registroDinheiroRoutes from "./registroDinheiro.routes.js";
 import gastoVariavelRoutes from "./gastoVariavel.routes.js";
 import sangriaRoutes from "./sangria.routes.js";
+import rotaAnoRoutes from "./rotaAno.routes.js";
 const router = express.Router();
 router.use("/manutencoes", manutencaoRoutes);
 
@@ -37,6 +38,8 @@ router.use("/admin", adminRoutes);
 router.use("/estoque-lojas", estoqueLojaRoutes);
 router.use("/movimentacao-estoque-loja", movimentacaoEstoqueLojaRoutes);
 router.use("/roteiros", roteiroRoutes);
+// Rotas do ano (planejamento anual + checklist por loja)
+router.use("/rotas-ano", rotaAnoRoutes);
 // Rota direta para gastos por loja
 router.get("/gastos", listarGastosPorLoja);
 router.use("/veiculos", veiculoRoutes);

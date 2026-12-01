@@ -40,6 +40,7 @@ import GastoVariavel from "./GastoVariavel.js";
 import RegistroDinheiro from "./RegistroDinheiro.js";
 import MachinePayColetaPendente from "./MachinePayColetaPendente.js";
 import Sangria from "./Sangria.js";
+import { RotaPlanoAno, RotaAno, RotaAnoLoja, RotaAnoTarefa } from "./RotaAno.js";
 
 Loja.hasMany(Sangria, { foreignKey: "lojaId", as: "sangrias" });
 Sangria.belongsTo(Loja, { foreignKey: "lojaId", as: "loja" });
@@ -281,7 +282,18 @@ WhatsappAviso.belongsTo(ContaFinanceira, { foreignKey: "contaId", as: "conta", c
 WhatsappAviso.belongsTo(WhatsappDestinatario, { foreignKey: "destinatarioId", as: "destinatario", constraints: false });
 LancamentoFinanceiro.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor", constraints: false });
 
+// Rotas do ano. Sem constraint no banco (a exclusão é feita pelo controller, em
+// transação): excluir loja ou usuário não pode travar o histórico das rotas.
+RotaAno.hasMany(RotaAnoLoja, { foreignKey: "rotaId", as: "lojas", constraints: false });
+RotaAno.hasMany(RotaAnoTarefa, { foreignKey: "rotaId", as: "tarefas", constraints: false });
+RotaAnoLoja.belongsTo(Loja, { foreignKey: "lojaId", as: "loja", constraints: false });
+RotaAnoTarefa.belongsTo(Usuario, { foreignKey: "concluidaPorId", as: "concluidaPor", constraints: false });
+
 export {
+  RotaPlanoAno,
+  RotaAno,
+  RotaAnoLoja,
+  RotaAnoTarefa,
   AlertaMovimentacao,
   GastoVariavel,
   RegistroDinheiro,
