@@ -2,6 +2,12 @@
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Lados do Financeiro que não se misturam: aba Bedin Máquinas (EMPRESA) e aba Particular. */
+export const ESCOPOS = ["EMPRESA", "PARTICULAR"];
+
+/** Nome que aparece nas mensagens (ex.: avisos de WhatsApp). */
+export const NOME_ESCOPO = { EMPRESA: "Bedin Máquinas", PARTICULAR: "Particular" };
+
 /** Hoje no horário de Brasília, como "YYYY-MM-DD". */
 export function hojeBrasil(now = new Date()) {
   return now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });

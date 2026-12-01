@@ -29,6 +29,8 @@ export const WhatsappDestinatario = sequelize.define(
   "WhatsappDestinatario",
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    // EMPRESA ou PARTICULAR: recebe só os avisos das contas do mesmo lado.
+    escopo: { type: DataTypes.STRING(12), allowNull: false, defaultValue: "EMPRESA" },
     nome: { type: DataTypes.STRING(120), allowNull: false },
     // 55 + DDD + número, só dígitos.
     telefone: { type: DataTypes.STRING(20), allowNull: false },

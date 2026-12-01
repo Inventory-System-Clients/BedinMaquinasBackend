@@ -21,6 +21,8 @@ export const ContaBancaria = sequelize.define(
   "ContaBancaria",
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    // EMPRESA (aba Bedin Máquinas) ou PARTICULAR (aba Particular): cada lado só enxerga o seu.
+    escopo: { type: DataTypes.STRING(12), allowNull: false, defaultValue: "EMPRESA" },
     nome: { type: DataTypes.STRING(120), allowNull: false },
     // BANCO, CAIXA (dinheiro em espécie) ou OUTRO (carteira digital, maquininha...)
     tipo: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "BANCO" },
@@ -37,6 +39,8 @@ export const ContaFinanceira = sequelize.define(
   "ContaFinanceira",
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    // EMPRESA (aba Bedin Máquinas) ou PARTICULAR (aba Particular): cada lado só enxerga o seu.
+    escopo: { type: DataTypes.STRING(12), allowNull: false, defaultValue: "EMPRESA" },
     // PAGAR (despesa) ou RECEBER (receita)
     tipo: { type: DataTypes.STRING(10), allowNull: false },
     descricao: { type: DataTypes.STRING(255), allowNull: false },
@@ -79,6 +83,8 @@ export const LancamentoFinanceiro = sequelize.define(
   "LancamentoFinanceiro",
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    // EMPRESA (aba Bedin Máquinas) ou PARTICULAR (aba Particular): cada lado só enxerga o seu.
+    escopo: { type: DataTypes.STRING(12), allowNull: false, defaultValue: "EMPRESA" },
     // ENTRADA ou SAIDA — movimento avulso, já realizado (sem vencimento).
     tipo: { type: DataTypes.STRING(10), allowNull: false },
     descricao: { type: DataTypes.STRING(255), allowNull: false },

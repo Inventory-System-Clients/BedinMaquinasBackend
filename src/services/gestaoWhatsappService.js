@@ -1,11 +1,14 @@
 import { Op } from "sequelize";
 import { ContaFinanceira, WhatsappAviso, WhatsappConfig, WhatsappDestinatario } from "../models/index.js";
-import { hojeBrasil, somarDias } from "../utils/gestaoContasRules.js";
+import { NOME_ESCOPO, hojeBrasil, somarDias } from "../utils/gestaoContasRules.js";
 import { avisosPendentes, chaveAviso, horaBrasil, montarMensagem, normalizarTelefone } from "../utils/gestaoWhatsappRules.js";
 
 // Avisos de vencimento por WhatsApp (Gestão de Contas). Mesmo modelo da GiraKids:
 // o WhatsApp roda numa Evolution API externa (conectada por QR Code) e aqui só falamos
 // com ela por REST. A sessão do WhatsApp fica na Evolution.
+//
+// Financeiro em dois lados (EMPRESA = Bedin Máquinas, PARTICULAR): o número conectado e a
+// configuração são únicos; cada destinatário pertence a um lado e só recebe as contas dele.
 //
 // URL e chave da Evolution vêm SÓ das variáveis de ambiente protegidas do servidor
 // (EVOLUTION_API_URL / EVOLUTION_API_KEY) — nunca do banco nem da tela. No banco ficam
@@ -222,13 +225,17 @@ async function numeroNoWhatsapp(config, numero) {
 const enviarTexto = (config, numero, texto) =>
   evolution(config, `/message/sendText/${inst(config)}`, { method: "POST", body: { number: numero, text: texto, delay: 1200 } });
 
-export async function enviarTeste(telefone) {
+export async function enviarTeste(telefone, escopo = "EMPRESA") {
   const numero = normalizarTelefone(telefone);
   if (!numero) throw erroHttp(400, "Celular inválido. Use DDD + número.");
   const config = await lerConfig();
   const destino = await numeroNoWhatsapp(config, numero);
   if (!destino) throw erroHttp(400, "Este número não tem WhatsApp.");
-  await enviarTexto(config, destino, "✅ Teste da *Bedin Máquinas · Gestão de Contas*: os avisos de vencimento pelo WhatsApp estão funcionando.");
+  await enviarTexto(
+    config,
+    destino,
+    `✅ Teste da *${NOME_ESCOPO[escopo] ?? NOME_ESCOPO.EMPRESA} · Gestão de Contas*: os avisos de vencimento pelo WhatsApp estão funcionando.`
+  );
   return { enviado: true, numero: destino };
 }
 
@@ -257,26 +264,31 @@ function dadosDestinatario(body, parcial) {
   return dados;
 }
 
-export const listarDestinatarios = () => WhatsappDestinatario.findAll({ order: [["nome", "ASC"]] });
+export const listarDestinatarios = (escopo) => WhatsappDestinatario.findAll({ where: { escopo }, order: [["nome", "ASC"]] });
 
-export async function criarDestinatario(body) {
+// O mesmo celular pode estar nos dois lados (ex.: o dono recebe as da empresa e as particulares).
+export async function criarDestinatario(body, escopo) {
   const dados = dadosDestinatario(body, false);
-  if (await WhatsappDestinatario.findOne({ where: { telefone: dados.telefone } })) throw erroHttp(409, "Este número já está cadastrado.");
-  return WhatsappDestinatario.create(dados);
+  if (await WhatsappDestinatario.findOne({ where: { telefone: dados.telefone, escopo } })) throw erroHttp(409, "Este número já está cadastrado.");
+  return WhatsappDestinatario.create({ ...dados, escopo });
 }
 
-export async function atualizarDestinatario(id, body) {
-  const destinatario = await WhatsappDestinatario.findByPk(id);
+export async function atualizarDestinatario(id, body, escopo) {
+  const destinatario = await WhatsappDestinatario.findOne({ where: { id, escopo } });
   if (!destinatario) throw erroHttp(404, "Destinatário não encontrado.");
   const dados = dadosDestinatario(body, true);
-  if (dados.telefone && dados.telefone !== destinatario.telefone && (await WhatsappDestinatario.findOne({ where: { telefone: dados.telefone } }))) {
+  if (
+    dados.telefone &&
+    dados.telefone !== destinatario.telefone &&
+    (await WhatsappDestinatario.findOne({ where: { telefone: dados.telefone, escopo } }))
+  ) {
     throw erroHttp(409, "Este número já está cadastrado.");
   }
   return destinatario.update(dados);
 }
 
-export async function excluirDestinatario(id) {
-  const n = await WhatsappDestinatario.destroy({ where: { id } });
+export async function excluirDestinatario(id, escopo) {
+  const n = await WhatsappDestinatario.destroy({ where: { id, escopo } });
   if (!n) throw erroHttp(404, "Destinatário não encontrado.");
   await WhatsappAviso.destroy({ where: { destinatarioId: id } });
 }
@@ -296,16 +308,19 @@ async function carregarJanela(config, hoje) {
   return { contas: contas.map((c) => c.get({ plain: true })), porChave };
 }
 
-/** Prévia do que sairia agora (sem enviar), por destinatário. */
-export async function previa() {
+/** Contas da janela que são do mesmo lado do destinatário. */
+const contasDoLado = (contas, destinatario) => contas.filter((c) => (c.escopo ?? "EMPRESA") === (destinatario.escopo ?? "EMPRESA"));
+
+/** Prévia do que sairia agora (sem enviar), por destinatário do lado `escopo`. */
+export async function previa(escopo) {
   const config = await lerConfig();
   const hoje = hojeBrasil();
   const { contas, porChave } = await carregarJanela(config, hoje);
   const enviados = new Set([...porChave].filter(([, r]) => r.status === "ENVIADO").map(([k]) => k));
-  const destinatarios = await WhatsappDestinatario.findAll({ where: { ativo: true }, order: [["nome", "ASC"]] });
+  const destinatarios = await WhatsappDestinatario.findAll({ where: { ativo: true, escopo }, order: [["nome", "ASC"]] });
   return destinatarios.map((d) => ({
     destinatario: { id: d.id, nome: d.nome },
-    contas: avisosPendentes({ contas, destinatario: d, bloqueados: enviados, hoje, diasAntes: config.diasAntes }).map((i) => ({
+    contas: avisosPendentes({ contas: contasDoLado(contas, d), destinatario: d, bloqueados: enviados, hoje, diasAntes: config.diasAntes }).map((i) => ({
       id: i.conta.id,
       descricao: i.conta.descricao,
       tipo: i.conta.tipo,
@@ -336,7 +351,7 @@ let rodando = false;
  * configurado. `manual` (botão "Enviar agora"): ignora horário/ligado e tenta de novo
  * os que falharam. Um destinatário recebe uma única mensagem com todas as contas dele.
  */
-export async function processarAvisos({ manual = false } = {}) {
+export async function processarAvisos({ manual = false, escopo = null } = {}) {
   if (rodando) return { ignorado: "Já existe um envio em andamento." };
   rodando = true;
   const config = await lerConfig().catch(() => null);
@@ -358,16 +373,18 @@ export async function processarAvisos({ manual = false } = {}) {
     const bloqueados = new Set(
       [...porChave].filter(([, r]) => r.status === "ENVIADO" || (!manual && r.tentativas >= MAX_TENTATIVAS)).map(([k]) => k)
     );
-    const destinatarios = await WhatsappDestinatario.findAll({ where: { ativo: true } });
+    // Job automático: os dois lados. "Enviar agora": só o lado da aba aberta.
+    const destinatarios = await WhatsappDestinatario.findAll({ where: { ativo: true, ...(escopo ? { escopo } : {}) } });
 
     const resultado = { mensagens: 0, contasAvisadas: 0, falhas: [] };
     for (const destinatario of destinatarios) {
-      const itens = avisosPendentes({ contas, destinatario, bloqueados, hoje, diasAntes: config.diasAntes });
+      const itens = avisosPendentes({ contas: contasDoLado(contas, destinatario), destinatario, bloqueados, hoje, diasAntes: config.diasAntes });
       if (!itens.length) continue;
       try {
         const numero = await numeroNoWhatsapp(config, destinatario.telefone);
         if (!numero) throw erroHttp(400, "Este número não tem WhatsApp.");
-        await enviarTexto(config, numero, montarMensagem({ nome: destinatario.nome, itens, hoje }));
+        const empresa = NOME_ESCOPO[destinatario.escopo] ?? NOME_ESCOPO.EMPRESA;
+        await enviarTexto(config, numero, montarMensagem({ nome: destinatario.nome, itens, hoje, empresa }));
         await registrar(itens, destinatario.id, "ENVIADO");
         resultado.mensagens += 1;
         resultado.contasAvisadas += itens.length;
@@ -393,15 +410,16 @@ export async function processarAvisos({ manual = false } = {}) {
 // Tela
 // ---------------------------------------------------------------------------
 
-export async function obterStatus() {
+export async function obterStatus(escopo = "EMPRESA") {
   const config = await lerConfig();
   const [conexao, destinatarios, historico] = await Promise.all([
     obterConexao(config),
-    listarDestinatarios(),
+    listarDestinatarios(escopo),
     WhatsappAviso.findAll({
       include: [
         { association: "conta", attributes: ["id", "descricao", "tipo", "valor", "vencimento"] },
-        { association: "destinatario", attributes: ["id", "nome"] },
+        // Histórico só dos destinatários deste lado.
+        { association: "destinatario", attributes: ["id", "nome"], where: { escopo }, required: true },
       ],
       order: [["updatedAt", "DESC"]],
       limit: 40,

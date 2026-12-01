@@ -16,8 +16,12 @@ import {
   valorEfetivo,
 } from "../utils/gestaoContasRules.js";
 
-// Gestão de contas da empresa: contas a pagar/receber, contas bancárias, lançamentos
-// manuais, fluxo de caixa, DRE e resumo com gráficos. Rotas em gestaoContas.routes.js.
+// Gestão de contas: contas a pagar/receber, contas bancárias, lançamentos manuais, fluxo
+// de caixa, DRE e resumo com gráficos. Rotas em gestaoContas.routes.js.
+//
+// O Financeiro tem dois lados que não se misturam: EMPRESA (aba Bedin Máquinas) e
+// PARTICULAR. O lado vem em req.escopo (middleware das rotas) e entra em TODA consulta,
+// criação e busca por id — uma conta/banco/lançamento de um lado é "não encontrado" no outro.
 
 const TIPOS_CONTA = ["PAGAR", "RECEBER"];
 const TIPOS_LANCAMENTO = ["ENTRADA", "SAIDA"];
@@ -105,8 +109,8 @@ function filtroPeriodo(campo, de, ate) {
  * Filtros comuns à lista e aos totais do topo (os totais ignoram só a situação):
  * período (por vencimento ou quitação), busca livre, categoria, grupo, centro de custo e valor.
  */
-function filtrosConta(query) {
-  const where = { tipo: query.tipo };
+function filtrosConta(query, escopo) {
+  const where = { escopo, tipo: query.tipo };
   const campoPeriodo = query.periodoPor === "quitacao" ? "dataQuitacao" : "vencimento";
   Object.assign(where, filtroPeriodo(campoPeriodo, query.de, query.ate));
   if (query.categoria) where.categoria = query.categoria;
@@ -143,14 +147,17 @@ function validarTipo(tipo) {
   return tipo;
 }
 
-async function validarContaBancaria(id, transaction) {
+async function validarContaBancaria(id, escopo, transaction) {
   if (!id) return null;
-  const conta = await ContaBancaria.findByPk(id, { transaction });
+  const conta = await ContaBancaria.findOne({ where: { id, escopo }, transaction });
   if (!conta) throw new ErroValidacao("Conta bancária não encontrada.");
   return conta.id;
 }
 
 // ---------------------------------------------------------------- Contas a pagar/receber
+
+/** Conta do :id, só se for do lado (escopo) da requisição. */
+const buscarConta = (req) => ContaFinanceira.findOne({ where: { id: req.params.id, escopo: req.escopo } });
 
 // GET /contas?tipo=PAGAR&situacao=aberto&periodoPor=vencimento&de&ate&busca&categoria&valor&page&pageSize
 export const listarContas = async (req, res) => {
@@ -158,7 +165,7 @@ export const listarContas = async (req, res) => {
     validarTipo(req.query.tipo);
     const hoje = hojeBrasil();
     const situacao = req.query.situacao || "todas";
-    const where = { ...filtrosConta(req.query), ...filtroSituacao(situacao, hoje) };
+    const where = { ...filtrosConta(req.query, req.escopo), ...filtroSituacao(situacao, hoje) };
     // Em aberto: o que vence primeiro no topo. Quitadas: a mais recente primeiro.
     const order =
       situacao === "aberto" || situacao === "vencidas"
@@ -188,7 +195,7 @@ export const resumoContas = async (req, res) => {
   try {
     validarTipo(req.query.tipo);
     const contas = await ContaFinanceira.findAll({
-      where: { ...filtrosConta(req.query), status: { [Op.ne]: "CANCELADA" } },
+      where: { ...filtrosConta(req.query, req.escopo), status: { [Op.ne]: "CANCELADA" } },
       attributes: ["status", "valor", "valorQuitado", "vencimento"],
     });
     res.json({ resumo: resumirContas(contas.map((c) => c.toJSON())) });
@@ -198,12 +205,12 @@ export const resumoContas = async (req, res) => {
 };
 
 // GET /contas/alertas — vencidas e que vencem nos próximos dias, a pagar e a receber.
-export const alertasContas = async (_req, res) => {
+export const alertasContas = async (req, res) => {
   try {
     const hoje = hojeBrasil();
     const limite = somarDias(hoje, DIAS_AVISO);
     const contas = await ContaFinanceira.findAll({
-      where: { status: "PENDENTE", vencimento: { [Op.lte]: limite } },
+      where: { escopo: req.escopo, status: "PENDENTE", vencimento: { [Op.lte]: limite } },
       attributes: ["tipo", "valor", "vencimento"],
     });
     const vazio = () => ({ vencidas: { total: 0, count: 0 }, emBreve: { total: 0, count: 0 } });
@@ -220,15 +227,16 @@ export const alertasContas = async (_req, res) => {
 };
 
 // GET /classificacoes — sugestões de categorias, grupos, centros de custo e pessoas.
-export const listarClassificacoes = async (_req, res) => {
+export const listarClassificacoes = async (req, res) => {
   try {
     const [contas, lancamentos] = await Promise.all([
       ContaFinanceira.findAll({
+        where: { escopo: req.escopo },
         attributes: ["tipo", "categoria", "grupo", "centroCusto", "pessoa"],
         group: ["tipo", "categoria", "grupo", "centro_custo", "pessoa"],
         raw: true,
       }),
-      LancamentoFinanceiro.findAll({ attributes: ["tipo", "categoria", "centroCusto"], group: ["tipo", "categoria", "centro_custo"], raw: true }),
+      LancamentoFinanceiro.findAll({ where: { escopo: req.escopo }, attributes: ["tipo", "categoria", "centroCusto"], group: ["tipo", "categoria", "centro_custo"], raw: true }),
     ]);
     const unicos = (lista) => {
       const vistos = new Map();
@@ -288,11 +296,12 @@ export const criarContas = async (req, res) => {
     const total = linhas.length;
     const grupoParcelasId = total > 1 ? randomUUID() : null;
     const contas = await sequelize.transaction(async (transaction) => {
-      const contaBancariaId = await validarContaBancaria(body.contaBancariaId, transaction);
+      const contaBancariaId = await validarContaBancaria(body.contaBancariaId, req.escopo, transaction);
       const registros = [];
       for (const [i, linha] of linhas.entries()) {
-        const contaQuitacao = (await validarContaBancaria(linha.contaQuitacao, transaction)) ?? contaBancariaId;
+        const contaQuitacao = (await validarContaBancaria(linha.contaQuitacao, req.escopo, transaction)) ?? contaBancariaId;
         registros.push({
+          escopo: req.escopo,
           tipo,
           descricao,
           categoria,
@@ -324,7 +333,7 @@ export const criarContas = async (req, res) => {
 // PUT /contas/:id — edição livre (descrição, valor, vencimento, classificação, quitação...).
 export const atualizarConta = async (req, res) => {
   try {
-    const conta = await ContaFinanceira.findByPk(req.params.id);
+    const conta = await buscarConta(req);
     if (!conta) return res.status(404).json({ error: "Conta não encontrada." });
     const body = req.body || {};
     const dados = {};
@@ -344,7 +353,7 @@ export const atualizarConta = async (req, res) => {
       dados.valor = valor;
     }
     if (body.vencimento !== undefined) dados.vencimento = exigirDia(body.vencimento, "Data de vencimento");
-    if (body.contaBancariaId !== undefined) dados.contaBancariaId = await validarContaBancaria(body.contaBancariaId || null);
+    if (body.contaBancariaId !== undefined) dados.contaBancariaId = await validarContaBancaria(body.contaBancariaId || null, req.escopo);
     if (conta.status === "QUITADA") {
       if (body.dataQuitacao !== undefined) dados.dataQuitacao = exigirDataAteHoje(body.dataQuitacao, "Data de quitação");
       if (body.valorQuitado !== undefined) {
@@ -364,7 +373,7 @@ export const atualizarConta = async (req, res) => {
 // POST /contas/:id/quitar { data, valor, contaBancariaId, formaPagamento } — pagar/receber.
 export const quitarConta = async (req, res) => {
   try {
-    const conta = await ContaFinanceira.findByPk(req.params.id);
+    const conta = await buscarConta(req);
     if (!conta) return res.status(404).json({ error: "Conta não encontrada." });
     if (conta.status !== "PENDENTE") throw new ErroValidacao("Só é possível baixar contas em aberto.", 409);
     const body = req.body || {};
@@ -374,7 +383,7 @@ export const quitarConta = async (req, res) => {
       status: "QUITADA",
       dataQuitacao: exigirDataAteHoje(body.data, `Data do ${conta.tipo === "PAGAR" ? "pagamento" : "recebimento"}`),
       valorQuitado: valor,
-      contaBancariaId: body.contaBancariaId !== undefined ? await validarContaBancaria(body.contaBancariaId || null) : conta.contaBancariaId,
+      contaBancariaId: body.contaBancariaId !== undefined ? await validarContaBancaria(body.contaBancariaId || null, req.escopo) : conta.contaBancariaId,
       formaPagamento: body.formaPagamento !== undefined ? texto(body.formaPagamento, 40) : conta.formaPagamento,
     });
     res.json({ conta: serializarConta(conta) });
@@ -390,10 +399,10 @@ export const quitarContasLote = async (req, res) => {
     if (itens.length === 0) throw new ErroValidacao("Selecione ao menos uma conta.");
     const datas = itens.map((item) => ({ id: item.id, data: exigirDataAteHoje(item.data, "Data de quitação") }));
     const quitadas = await sequelize.transaction(async (transaction) => {
-      const contaBancariaId = await validarContaBancaria(req.body?.contaBancariaId || null, transaction);
+      const contaBancariaId = await validarContaBancaria(req.body?.contaBancariaId || null, req.escopo, transaction);
       let count = 0;
       for (const { id, data } of datas) {
-        const conta = await ContaFinanceira.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+        const conta = await ContaFinanceira.findOne({ where: { id, escopo: req.escopo }, transaction, lock: transaction.LOCK.UPDATE });
         if (!conta || conta.status !== "PENDENTE") continue;
         await conta.update(
           { status: "QUITADA", dataQuitacao: data, valorQuitado: conta.valor, contaBancariaId: contaBancariaId ?? conta.contaBancariaId },
@@ -412,7 +421,7 @@ export const quitarContasLote = async (req, res) => {
 // POST /contas/:id/reabrir — desfaz a baixa (estorno) ou reativa uma cancelada.
 export const reabrirConta = async (req, res) => {
   try {
-    const conta = await ContaFinanceira.findByPk(req.params.id);
+    const conta = await buscarConta(req);
     if (!conta) return res.status(404).json({ error: "Conta não encontrada." });
     if (conta.status === "PENDENTE") throw new ErroValidacao("A conta já está em aberto.", 409);
     await conta.update({ status: "PENDENTE", dataQuitacao: null, valorQuitado: null });
@@ -425,7 +434,7 @@ export const reabrirConta = async (req, res) => {
 // POST /contas/:id/cancelar
 export const cancelarConta = async (req, res) => {
   try {
-    const conta = await ContaFinanceira.findByPk(req.params.id);
+    const conta = await buscarConta(req);
     if (!conta) return res.status(404).json({ error: "Conta não encontrada." });
     if (conta.status !== "PENDENTE") throw new ErroValidacao("Só é possível cancelar contas em aberto.", 409);
     await conta.update({ status: "CANCELADA" });
@@ -438,13 +447,14 @@ export const cancelarConta = async (req, res) => {
 // DELETE /contas/:id?parcelasFuturas=1 — exclui a conta (e, se pedido, as próximas parcelas em aberto).
 export const excluirConta = async (req, res) => {
   try {
-    const conta = await ContaFinanceira.findByPk(req.params.id);
+    const conta = await buscarConta(req);
     if (!conta) return res.status(404).json({ error: "Conta não encontrada." });
     let excluidas = 1;
     await sequelize.transaction(async (transaction) => {
       if (req.query.parcelasFuturas === "1" && conta.grupoParcelasId) {
         excluidas += await ContaFinanceira.destroy({
           where: {
+            escopo: req.escopo,
             grupoParcelasId: conta.grupoParcelasId,
             id: { [Op.ne]: conta.id },
             status: "PENDENTE",
@@ -464,18 +474,18 @@ export const excluirConta = async (req, res) => {
 // ---------------------------------------------------------------- Contas bancárias
 
 /** Movimento líquido por conta bancária (quitações + lançamentos), opcionalmente até uma data. */
-async function movimentoPorContaBancaria(ateExclusive) {
+async function movimentoPorContaBancaria(escopo, ateExclusive) {
   const filtroQuitacao = ateExclusive ? { dataQuitacao: { [Op.lt]: ateExclusive } } : {};
   const filtroLanc = ateExclusive ? { data: { [Op.lt]: ateExclusive } } : {};
   const [contas, lancamentos] = await Promise.all([
     ContaFinanceira.findAll({
-      where: { status: "QUITADA", ...filtroQuitacao },
+      where: { escopo, status: "QUITADA", ...filtroQuitacao },
       attributes: ["contaBancariaId", "tipo", [sequelize.fn("SUM", sequelize.fn("COALESCE", sequelize.col("valor_quitado"), sequelize.col("valor"))), "total"]],
       group: ["conta_bancaria_id", "tipo"],
       raw: true,
     }),
     LancamentoFinanceiro.findAll({
-      where: filtroLanc,
+      where: { escopo, ...filtroLanc },
       attributes: ["contaBancariaId", "tipo", [sequelize.fn("SUM", sequelize.col("valor")), "total"]],
       group: ["conta_bancaria_id", "tipo"],
       raw: true,
@@ -494,8 +504,11 @@ async function movimentoPorContaBancaria(ateExclusive) {
 export const listarContasBancarias = async (req, res) => {
   try {
     const [contas, movimento] = await Promise.all([
-      ContaBancaria.findAll({ where: req.query.arquivadas === "1" ? {} : { ativo: true }, order: [["ativo", "DESC"], ["nome", "ASC"]] }),
-      movimentoPorContaBancaria(),
+      ContaBancaria.findAll({
+        where: { escopo: req.escopo, ...(req.query.arquivadas === "1" ? {} : { ativo: true }) },
+        order: [["ativo", "DESC"], ["nome", "ASC"]],
+      }),
+      movimentoPorContaBancaria(req.escopo),
     ]);
     res.json({
       contas: contas.map((c) => ({ ...c.toJSON(), saldoAtual: arredondar(c.saldoInicial + (movimento.get(c.id) ?? 0)) })),
@@ -523,7 +536,7 @@ function dadosContaBancaria(body, parcial = false) {
 
 export const criarContaBancaria = async (req, res) => {
   try {
-    const conta = await ContaBancaria.create(dadosContaBancaria(req.body || {}));
+    const conta = await ContaBancaria.create({ ...dadosContaBancaria(req.body || {}), escopo: req.escopo });
     res.status(201).json({ conta });
   } catch (error) {
     responderErro(res, error, "Erro ao criar conta bancária.");
@@ -532,7 +545,7 @@ export const criarContaBancaria = async (req, res) => {
 
 export const atualizarContaBancaria = async (req, res) => {
   try {
-    const conta = await ContaBancaria.findByPk(req.params.id);
+    const conta = await ContaBancaria.findOne({ where: { id: req.params.id, escopo: req.escopo } });
     if (!conta) return res.status(404).json({ error: "Conta bancária não encontrada." });
     await conta.update(dadosContaBancaria(req.body || {}, true));
     res.json({ conta });
@@ -544,7 +557,7 @@ export const atualizarContaBancaria = async (req, res) => {
 // DELETE /bancos/:id — arquiva (o histórico continua apontando pra ela).
 export const arquivarContaBancaria = async (req, res) => {
   try {
-    const conta = await ContaBancaria.findByPk(req.params.id);
+    const conta = await ContaBancaria.findOne({ where: { id: req.params.id, escopo: req.escopo } });
     if (!conta) return res.status(404).json({ error: "Conta bancária não encontrada." });
     await conta.update({ ativo: false });
     res.json({ conta });
@@ -558,7 +571,7 @@ export const arquivarContaBancaria = async (req, res) => {
 // GET /lancamentos?de&ate&tipo&categoria
 export const listarLancamentos = async (req, res) => {
   try {
-    const where = { ...filtroPeriodo("data", req.query.de, req.query.ate) };
+    const where = { escopo: req.escopo, ...filtroPeriodo("data", req.query.de, req.query.ate) };
     if (TIPOS_LANCAMENTO.includes(req.query.tipo)) where.tipo = req.query.tipo;
     if (req.query.categoria) where.categoria = req.query.categoria;
     const lancamentos = await LancamentoFinanceiro.findAll({ where, include: incluirRelacoes, order: [["data", "DESC"], ["createdAt", "DESC"]] });
@@ -568,7 +581,7 @@ export const listarLancamentos = async (req, res) => {
   }
 };
 
-async function dadosLancamento(body, parcial = false) {
+async function dadosLancamento(body, escopo, parcial = false) {
   const dados = {};
   if (!parcial || body.tipo !== undefined) {
     if (!TIPOS_LANCAMENTO.includes(body.tipo)) throw new ErroValidacao("Tipo inválido (ENTRADA ou SAIDA).");
@@ -587,13 +600,17 @@ async function dadosLancamento(body, parcial = false) {
   if (!parcial || body.data !== undefined) dados.data = exigirDataAteHoje(body.data, "Data");
   if (!parcial || body.centroCusto !== undefined) dados.centroCusto = texto(body.centroCusto, 120);
   if (!parcial || body.formaPagamento !== undefined) dados.formaPagamento = texto(body.formaPagamento, 40);
-  if (!parcial || body.contaBancariaId !== undefined) dados.contaBancariaId = await validarContaBancaria(body.contaBancariaId || null);
+  if (!parcial || body.contaBancariaId !== undefined) dados.contaBancariaId = await validarContaBancaria(body.contaBancariaId || null, escopo);
   return dados;
 }
 
 export const criarLancamento = async (req, res) => {
   try {
-    const lancamento = await LancamentoFinanceiro.create({ ...(await dadosLancamento(req.body || {})), criadoPorId: req.usuario?.id ?? null });
+    const lancamento = await LancamentoFinanceiro.create({
+      ...(await dadosLancamento(req.body || {}, req.escopo)),
+      escopo: req.escopo,
+      criadoPorId: req.usuario?.id ?? null,
+    });
     await lancamento.reload({ include: incluirRelacoes });
     res.status(201).json({ lancamento });
   } catch (error) {
@@ -603,9 +620,9 @@ export const criarLancamento = async (req, res) => {
 
 export const atualizarLancamento = async (req, res) => {
   try {
-    const lancamento = await LancamentoFinanceiro.findByPk(req.params.id);
+    const lancamento = await LancamentoFinanceiro.findOne({ where: { id: req.params.id, escopo: req.escopo } });
     if (!lancamento) return res.status(404).json({ error: "Lançamento não encontrado." });
-    await lancamento.update(await dadosLancamento(req.body || {}, true));
+    await lancamento.update(await dadosLancamento(req.body || {}, req.escopo, true));
     await lancamento.reload({ include: incluirRelacoes });
     res.json({ lancamento });
   } catch (error) {
@@ -615,7 +632,7 @@ export const atualizarLancamento = async (req, res) => {
 
 export const excluirLancamento = async (req, res) => {
   try {
-    const excluidos = await LancamentoFinanceiro.destroy({ where: { id: req.params.id } });
+    const excluidos = await LancamentoFinanceiro.destroy({ where: { id: req.params.id, escopo: req.escopo } });
     if (!excluidos) return res.status(404).json({ error: "Lançamento não encontrado." });
     res.status(204).send();
   } catch (error) {
@@ -633,8 +650,8 @@ function periodoPadrao(query) {
   return { de, ate };
 }
 
-async function movimentosNoPeriodo(de, ate, contaBancariaId) {
-  const filtroConta = contaBancariaId ? { contaBancariaId } : {};
+async function movimentosNoPeriodo(escopo, de, ate, contaBancariaId) {
+  const filtroConta = { escopo, ...(contaBancariaId ? { contaBancariaId } : {}) };
   const [contas, lancamentos] = await Promise.all([
     ContaFinanceira.findAll({
       where: { status: "QUITADA", dataQuitacao: { [Op.between]: [de, ate] }, ...filtroConta },
@@ -650,10 +667,10 @@ async function movimentosNoPeriodo(de, ate, contaBancariaId) {
 }
 
 /** Saldo no começo do dia `de`: saldos iniciais + tudo que entrou/saiu antes dele. */
-async function saldoAntesDe(de, contaBancariaId) {
+async function saldoAntesDe(escopo, de, contaBancariaId) {
   const [bancos, movimento] = await Promise.all([
-    ContaBancaria.findAll({ where: contaBancariaId ? { id: contaBancariaId } : { ativo: true }, attributes: ["id", "saldoInicial"] }),
-    movimentoPorContaBancaria(de),
+    ContaBancaria.findAll({ where: { escopo, ...(contaBancariaId ? { id: contaBancariaId } : { ativo: true }) }, attributes: ["id", "saldoInicial"] }),
+    movimentoPorContaBancaria(escopo, de),
   ]);
   const inicial = bancos.reduce((s, b) => s + b.saldoInicial, 0);
   if (contaBancariaId) return arredondar(inicial + (movimento.get(contaBancariaId) ?? 0));
@@ -675,10 +692,10 @@ export const fluxoCaixa = async (req, res) => {
     const { de, ate } = periodoPadrao(req.query);
     const contaBancariaId = req.query.contaBancariaId || null;
     const [movimentos, saldoInicial, emAberto] = await Promise.all([
-      movimentosNoPeriodo(de, ate, contaBancariaId),
-      saldoAntesDe(de, contaBancariaId),
+      movimentosNoPeriodo(req.escopo, de, ate, contaBancariaId),
+      saldoAntesDe(req.escopo, de, contaBancariaId),
       ContaFinanceira.findAll({
-        where: { status: "PENDENTE", vencimento: { [Op.between]: [de, ate] }, ...(contaBancariaId ? { contaBancariaId } : {}) },
+        where: { escopo: req.escopo, status: "PENDENTE", vencimento: { [Op.between]: [de, ate] }, ...(contaBancariaId ? { contaBancariaId } : {}) },
         attributes: ["tipo", "valor"],
       }),
     ]);
@@ -724,10 +741,10 @@ export const resumoGeral = async (req, res) => {
     const fimProjecao = somarDias(hoje, 55);
 
     const [movimentosSerie, abertas, bancos, movimentoBancos] = await Promise.all([
-      movimentosNoPeriodo(inicioSerie, ate),
-      ContaFinanceira.findAll({ where: { status: "PENDENTE" }, include: incluirRelacoes, order: [["vencimento", "ASC"]] }),
-      ContaBancaria.findAll({ where: { ativo: true } }),
-      movimentoPorContaBancaria(),
+      movimentosNoPeriodo(req.escopo, inicioSerie, ate),
+      ContaFinanceira.findAll({ where: { escopo: req.escopo, status: "PENDENTE" }, include: incluirRelacoes, order: [["vencimento", "ASC"]] }),
+      ContaBancaria.findAll({ where: { escopo: req.escopo, ativo: true } }),
+      movimentoPorContaBancaria(req.escopo),
     ]);
     const movimentos = movimentosSerie.filter((m) => m.data >= de && m.data <= ate);
     const resultado = dre(movimentos);

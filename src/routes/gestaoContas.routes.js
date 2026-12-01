@@ -24,10 +24,20 @@ import {
   resumoGeral,
 } from "../controllers/gestaoContasController.js";
 import * as whatsapp from "../controllers/gestaoWhatsappController.js";
+import { ESCOPOS } from "../utils/gestaoContasRules.js";
 
 // Financeiro → Gestão de Contas. Mesmo acesso da aba Financeiro: ADMIN e FINANCEIRO.
 const router = express.Router();
 router.use(autenticar, autorizarRole("ADMIN", "FINANCEIRO"));
+
+// ?escopo=EMPRESA (aba Bedin Máquinas, padrão) ou ?escopo=PARTICULAR. Tudo que o controller
+// lê ou grava fica preso a esse lado.
+router.use((req, res, next) => {
+  const escopo = req.query.escopo ? String(req.query.escopo).toUpperCase() : "EMPRESA";
+  if (!ESCOPOS.includes(escopo)) return res.status(400).json({ error: "Escopo do financeiro inválido (EMPRESA ou PARTICULAR)." });
+  req.escopo = escopo;
+  next();
+});
 
 router.get("/resumo", resumoGeral);
 router.get("/fluxo-caixa", fluxoCaixa);

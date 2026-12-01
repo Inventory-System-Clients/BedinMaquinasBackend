@@ -17,6 +17,11 @@ const COLUNAS = [
   ["movimentacoes", "valor_gastos_extras", "DECIMAL(10,2)"],
   ["movimentacoes", "machine_pay_inicio", "TIMESTAMP WITH TIME ZONE"],
   ["gestao_contas", "movimentacao_id", "UUID"],
+  // Financeiro dividido em Bedin Máquinas (EMPRESA) e Particular: o que já existia fica na empresa.
+  ["gestao_contas", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
+  ["gestao_contas_bancarias", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
+  ["gestao_lancamentos", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
+  ["gestao_whatsapp_destinatarios", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
 ];
 
 export async function garantirColunas() {

@@ -11,17 +11,21 @@ const responder = (fn) => async (req, res) => {
   }
 };
 
-export const status = responder(() => whatsapp.obterStatus());
-export const previa = responder(async () => ({ previa: await whatsapp.previa() }));
+// A conexão (número, horário, liga/desliga) é uma só; destinatários, prévia, histórico e
+// "Enviar agora" são do lado (req.escopo) da aba aberta.
+export const status = responder((req) => whatsapp.obterStatus(req.escopo));
+export const previa = responder(async (req) => ({ previa: await whatsapp.previa(req.escopo) }));
 export const salvarConfig = responder(async (req) => ({ config: await whatsapp.salvarConfig(req.body, req.usuario?.nome) }));
 export const conectar = responder(() => whatsapp.conectar());
 export const desconectar = responder(async () => ({ conexao: await whatsapp.desconectar() }));
-export const teste = responder((req) => whatsapp.enviarTeste(req.body?.telefone));
-export const enviarAgora = responder(async () => ({ resultado: await whatsapp.processarAvisos({ manual: true }) }));
+export const teste = responder((req) => whatsapp.enviarTeste(req.body?.telefone, req.escopo));
+export const enviarAgora = responder(async (req) => ({ resultado: await whatsapp.processarAvisos({ manual: true, escopo: req.escopo }) }));
 
-export const criarDestinatario = responder(async (req) => ({ destinatario: await whatsapp.criarDestinatario(req.body || {}) }));
-export const atualizarDestinatario = responder(async (req) => ({ destinatario: await whatsapp.atualizarDestinatario(req.params.id, req.body || {}) }));
+export const criarDestinatario = responder(async (req) => ({ destinatario: await whatsapp.criarDestinatario(req.body || {}, req.escopo) }));
+export const atualizarDestinatario = responder(async (req) => ({
+  destinatario: await whatsapp.atualizarDestinatario(req.params.id, req.body || {}, req.escopo),
+}));
 export const excluirDestinatario = responder(async (req) => {
-  await whatsapp.excluirDestinatario(req.params.id);
+  await whatsapp.excluirDestinatario(req.params.id, req.escopo);
   return { ok: true };
 });
