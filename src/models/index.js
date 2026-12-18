@@ -48,6 +48,7 @@ import MachinePayConta from "./MachinePayConta.js";
 import MachinePayHorario from "./MachinePayHorario.js";
 import MachinePayPonto from "./MachinePayPonto.js";
 import MachinePayFechamento from "./MachinePayFechamento.js";
+import MachinePayImportacao from "./MachinePayImportacao.js";
 import Sangria from "./Sangria.js";
 import { RotaPlanoAno, RotaAno, RotaAnoLoja, RotaAnoTarefa } from "./RotaAno.js";
 
@@ -314,6 +315,7 @@ export {
   MachinePayHorario,
   MachinePayPonto,
   MachinePayFechamento,
+  MachinePayImportacao,
   Sangria,
   ContaBancaria,
   ContaFinanceira,

@@ -31,6 +31,7 @@ import {
   pontoAberto,
 } from "../utils/horarioFuncionamento.js";
 import { intervaloMonitorMinutos } from "../jobs/machinePayMonitor.js";
+import { importarLeitoresComoMaquinas } from "../services/machinePayImportacaoService.js";
 import { montarAnaliseValores, periodoAnterior as periodoAnteriorValores } from "../utils/machinePayAnaliseValores.js";
 
 const REGEX_DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -982,5 +983,25 @@ export const analiseValores = async (req, res) => {
     });
   } catch (error) {
     responderErro(res, error, "Erro ao montar a análise de valores Machine Pay");
+  }
+};
+
+// POST /api/machine-pay/conta/leitores/importar  { posIds?: string[] }
+// Cadastra como máquinas os leitores da conta que ainda não têm máquina no sistema
+// (todos, ou só os posIds enviados). Ação manual: cria mesmo que o leitor já tenha
+// sido importado antes e a máquina apagada depois.
+export const importarLeitoresConta = async (req, res) => {
+  try {
+    const posIds = Array.isArray(req.body?.posIds) ? req.body.posIds.map((p) => String(p).trim()).filter(Boolean) : null;
+    const { leitores } = await listarLeitoresDaConta();
+    const resultado = await importarLeitoresComoMaquinas(leitores, { forcar: true, posIds });
+    res.status(resultado.criadas.length ? 201 : 200).json({
+      ...resultado,
+      mensagem: resultado.criadas.length
+        ? `${resultado.criadas.length} máquina(s) cadastrada(s).${resultado.lojaPadrao ? " As que não casaram com uma loja ficaram na loja “A definir (Machine Pay)”: edite cada uma para colocar a loja certa." : ""}`
+        : "Nenhum leitor novo para cadastrar: todos já têm máquina no sistema.",
+    });
+  } catch (error) {
+    responderErro(res, error, "Erro ao cadastrar os leitores como máquinas");
   }
 };

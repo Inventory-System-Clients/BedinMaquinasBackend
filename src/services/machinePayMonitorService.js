@@ -23,6 +23,10 @@ import {
   trechoAoRedorDoNome,
 } from "./machinePayContaParser.js";
 import { parsearPainelMaquinas } from "./machinePayPainelParser.js";
+import {
+  importacaoAutomaticaLigada,
+  importarLeitoresComoMaquinas,
+} from "./machinePayImportacaoService.js";
 
 const FUSO_HORARIO = "America/Sao_Paulo";
 
@@ -324,6 +328,11 @@ async function resolverContasMonitoradas() {
     );
   }
 
+  // Bedin: nenhuma conta conhecida ainda (nenhuma máquina com POS ID, nada em
+  // MACHINE_PAY_USR) → lê a listagem padrão do login. Os leitores dela viram máquinas
+  // (importação automática) e, a partir daí, a conta (usr) fica conhecida.
+  if (!usrs.size) return { usrs: [null], totalCadastradas: maquinas.length };
+
   return { usrs: [...usrs], totalCadastradas: maquinas.length };
 }
 
@@ -512,6 +521,16 @@ async function executarColeta() {
     }
   });
 
+  // Leitores sem máquina no cadastro viram máquinas (uma única vez por leitor).
+  let maquinasCriadas = [];
+  if (importacaoAutomaticaLigada()) {
+    try {
+      ({ criadas: maquinasCriadas } = await importarLeitoresComoMaquinas(leituras));
+    } catch (error) {
+      console.error("[MachinePay] Falha ao cadastrar leitores como máquinas:", error.message);
+    }
+  }
+
   // Completa o usr das máquinas cadastradas que apareceram nesta leitura
   // (também usado pela consulta de status online/offline da tela da máquina).
   const usrPorPosId = new Map(leituras.map((l) => [l.posId, l.usrId]));
@@ -544,6 +563,7 @@ async function executarColeta() {
     online: leituras.filter((l) => l.online).length,
     offline: leituras.filter((l) => !l.online).length,
     eventos: eventos.length,
+    maquinasCriadas: maquinasCriadas.length,
   };
 }
 

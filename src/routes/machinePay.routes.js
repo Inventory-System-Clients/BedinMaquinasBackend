@@ -27,6 +27,7 @@ import {
   fecharVendasMonitor,
   listarFechamentosMonitor,
   analiseValores,
+  importarLeitoresConta,
 } from "../controllers/machinePayMonitorController.js";
 import {
   autenticar,
@@ -52,6 +53,12 @@ router.get("/monitor/eventos", verMonitor, listarEventos);
 router.get("/monitor/analise-valores", verMonitor, analiseValores);
 router.post("/monitor/coletar", verMonitor, coletarAgora);
 router.get("/conta/leitores", verMonitor, listarLeitoresConta);
+router.post(
+  "/conta/leitores/importar",
+  soAdmin,
+  registrarLog("IMPORTAR_LEITORES_MACHINE_PAY", "Maquina"),
+  importarLeitoresConta,
+);
 
 // Extrato (vendas) do leitor e relatório/fechamento do ponto
 router.get("/monitor/maquinas/:posId/vendas", verMonitor, listarVendasMaquinaMonitor);
