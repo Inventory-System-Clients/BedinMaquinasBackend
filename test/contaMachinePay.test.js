@@ -19,5 +19,8 @@ test("filtra leitores pela conta configurada", () => {
   assert.equal(ehDaContaConfigurada("Gleison Lucasda Silva(GLEISON)"), true);
   assert.equal(ehDaContaConfigurada("Clube Kids(LIVIA)"), false);
   delete process.env.MACHINE_PAY_CONTA_NOME;
-  assert.equal(ehDaContaConfigurada("Qualquer"), true);
+  // Bedin: sem a variável, a conta é a do VINICIUS ALBA BEDIN (o login enxerga outros clientes)
+  assert.equal(ehDaContaConfigurada("VINICIUS ALBA BEDIN"), true);
+  assert.equal(ehDaContaConfigurada("Vinicius Alba Bedin(VINI)"), true);
+  assert.equal(ehDaContaConfigurada("MATEUS CRUZ"), false);
 });

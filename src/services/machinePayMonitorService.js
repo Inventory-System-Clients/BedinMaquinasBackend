@@ -26,6 +26,7 @@ import { parsearPainelMaquinas } from "./machinePayPainelParser.js";
 import {
   importacaoAutomaticaLigada,
   importarLeitoresComoMaquinas,
+  removerMaquinasDeOutraConta,
 } from "./machinePayImportacaoService.js";
 
 const FUSO_HORARIO = "America/Sao_Paulo";
@@ -74,8 +75,12 @@ export const monitorConfigurado = () =>
 // MACHINE_PAY_CONTA_NOME definido (ex: "Gleison Lucasda Silva"), o sistema
 // usa apenas a conta (usr) desse cliente: monitoramento, leitores e cadastro.
 
+// Bedin: o login do painel enxerga outros clientes (ex.: a conta de quem administra o
+// sistema), então a conta do Bedin é a padrão. MACHINE_PAY_CONTA_NOME troca o nome.
+export const CONTA_PADRAO_BEDIN = "VINICIUS ALBA BEDIN";
+
 export const nomeContaConfigurada = () =>
-  String(process.env.MACHINE_PAY_CONTA_NOME || "").trim() || null;
+  String(process.env.MACHINE_PAY_CONTA_NOME || "").trim() || CONTA_PADRAO_BEDIN;
 
 // Compara nomes ignorando acentos, maiúsculas, espaços e pontuação
 // ("Gleison Lucasda Silva" == "GLEISON LUCAS DA SILVA").
@@ -106,14 +111,17 @@ export async function resolverContaPorNome({ forcar = false } = {}) {
   if (!nome) return null;
   if (contaResolvida && !forcar) return contaResolvida;
 
-  // MACHINE_PAY_USR informado à mão tem prioridade (atalho se a busca falhar)
-  const usrManual = usrsDoEnv()[0];
-  if (usrManual) {
-    contaResolvida = { usrId: usrManual, nome };
-    return contaResolvida;
-  }
-
   if (!forcar && Date.now() - ultimaBuscaSemSucesso < ESPERA_NOVA_BUSCA_MS) return null;
+
+  // MACHINE_PAY_USR informado à mão é o atalho mais rápido — mas só vale se as máquinas
+  // dele forem mesmo do cliente configurado (no Bedin ele já apontou para outra conta).
+  for (const usrManual of usrsDoEnv()) {
+    const confirmada = await confirmarConta(usrManual);
+    if (confirmada) {
+      contaResolvida = { usrId: usrManual, nome: confirmada.nome || nome };
+      return contaResolvida;
+    }
+  }
 
   if (!forcar) {
     const salvas = await MachinePayConta.findAll({ raw: true });
@@ -411,6 +419,22 @@ async function executarColeta() {
     MachinePayDiario.findAll({ where: { data: dia }, raw: true }),
   ]);
   const statusAnterior = new Map(anteriores.map((s) => [s.posId, s]));
+
+  // Leitores de OUTRO cliente lidos antes (ex.: quando a conta ainda não estava definida):
+  // tira o histórico deles e as máquinas que a importação automática criou por engano.
+  const posIdsDeOutraConta = anteriores
+    .filter((s) => s.cliente && !ehDaContaConfigurada(s.cliente) && !vistos.has(s.posId))
+    .map((s) => s.posId);
+  let maquinasRemovidas = 0;
+  if (posIdsDeOutraConta.length) {
+    try {
+      maquinasRemovidas = await removerMaquinasDeOutraConta(posIdsDeOutraConta);
+      await MachinePayDiario.destroy({ where: { posId: { [Op.in]: posIdsDeOutraConta } } });
+      await MachinePayEvento.destroy({ where: { posId: { [Op.in]: posIdsDeOutraConta } } });
+    } catch (error) {
+      console.error("[MachinePay] Falha ao limpar leitores de outra conta:", error.message);
+    }
+  }
   const diarioAnterior = new Map(diariosHoje.map((d) => [d.posId, d]));
 
   const linhasStatus = [];
@@ -564,6 +588,7 @@ async function executarColeta() {
     offline: leituras.filter((l) => !l.online).length,
     eventos: eventos.length,
     maquinasCriadas: maquinasCriadas.length,
+    maquinasRemovidas,
   };
 }
 

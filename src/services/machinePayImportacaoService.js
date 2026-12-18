@@ -3,7 +3,8 @@
 // código e histórico. Roda depois de cada leitura do monitor (desligue com
 // MACHINE_PAY_IMPORTAR_MAQUINAS=false) e pelo botão "Cadastrar" da aba.
 
-import { Loja, Maquina, MachinePayImportacao } from "../models/index.js";
+import { Op } from "sequelize";
+import { Loja, Maquina, MachinePayImportacao, Movimentacao } from "../models/index.js";
 import {
   NOME_LOJA_PADRAO,
   codigoParaPosId,
@@ -86,4 +87,40 @@ async function executar(leituras, { forcar = false, posIds = null } = {}) {
     console.log(`[MachinePay] ${criadas.length} leitor(es) cadastrado(s) como máquina: ${criadas.map((c) => c.codigo).join(", ")}`);
   }
   return { criadas, lojaPadrao: Boolean(lojaPadrao) };
+}
+
+/**
+ * Desfaz a importação de leitores que são de outro cliente do painel (lidos quando a
+ * conta ainda não estava definida). Só mexe em máquinas que a importação criou e que
+ * continuam com o mesmo POS ID: sem movimentação → apaga; com movimentação → desativa
+ * (o histórico fica). A loja "A definir (Machine Pay)" sai se ficar vazia.
+ * @returns {Promise<number>} quantas máquinas saíram do cadastro (apagadas ou desativadas)
+ */
+export async function removerMaquinasDeOutraConta(posIds) {
+  const importacoes = await MachinePayImportacao.findAll({ where: { posId: { [Op.in]: posIds } } });
+  let removidas = 0;
+  for (const importacao of importacoes) {
+    const maquina = importacao.maquinaId ? await Maquina.findByPk(importacao.maquinaId) : null;
+    if (maquina && String(maquina.machinePayPosId || "").trim() === importacao.posId) {
+      const movimentacoes = await Movimentacao.count({ where: { maquinaId: maquina.id } });
+      if (movimentacoes) {
+        await maquina.update({ ativo: false });
+      } else {
+        try {
+          await maquina.destroy();
+        } catch {
+          await maquina.update({ ativo: false }); // ainda referenciada em outro lugar
+        }
+      }
+      removidas += 1;
+    }
+    await importacao.destroy();
+  }
+
+  const lojaPadrao = await Loja.findOne({ where: { nome: NOME_LOJA_PADRAO } });
+  if (lojaPadrao && !(await Maquina.count({ where: { lojaId: lojaPadrao.id } }))) {
+    await lojaPadrao.destroy().catch(() => lojaPadrao.update({ ativo: false }));
+  }
+  if (removidas) console.log(`[MachinePay] ${removidas} máquina(s) de outra conta tirada(s) do cadastro: ${posIds.join(", ")}`);
+  return removidas;
 }
