@@ -6,3 +6,4 @@ import "../jobs/resetOrcamentoRoteirosDiario.js";
 
 // Avisos de vencimento da Gestão de Contas pelo WhatsApp
 import "../jobs/gestaoWhatsappAvisos.js";
+import "../jobs/machinePayMonitor.js";

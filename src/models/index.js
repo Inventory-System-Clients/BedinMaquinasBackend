@@ -39,6 +39,15 @@ import AlertaMovimentacao from "./AlertaMovimentacao.js";
 import GastoVariavel from "./GastoVariavel.js";
 import RegistroDinheiro from "./RegistroDinheiro.js";
 import MachinePayColetaPendente from "./MachinePayColetaPendente.js";
+// Aba Machine Pay: monitor dos leitores (status, histórico diário, eventos), contas,
+// horário/região de leitores sem máquina, contato do ponto e fechamentos.
+import MachinePayStatus from "./MachinePayStatus.js";
+import MachinePayDiario from "./MachinePayDiario.js";
+import MachinePayEvento from "./MachinePayEvento.js";
+import MachinePayConta from "./MachinePayConta.js";
+import MachinePayHorario from "./MachinePayHorario.js";
+import MachinePayPonto from "./MachinePayPonto.js";
+import MachinePayFechamento from "./MachinePayFechamento.js";
 import Sangria from "./Sangria.js";
 import { RotaPlanoAno, RotaAno, RotaAnoLoja, RotaAnoTarefa } from "./RotaAno.js";
 
@@ -298,6 +307,13 @@ export {
   GastoVariavel,
   RegistroDinheiro,
   MachinePayColetaPendente,
+  MachinePayStatus,
+  MachinePayDiario,
+  MachinePayEvento,
+  MachinePayConta,
+  MachinePayHorario,
+  MachinePayPonto,
+  MachinePayFechamento,
   Sangria,
   ContaBancaria,
   ContaFinanceira,

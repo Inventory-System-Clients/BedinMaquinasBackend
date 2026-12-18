@@ -22,6 +22,9 @@ const COLUNAS = [
   ["gestao_contas_bancarias", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
   ["gestao_lancamentos", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
   ["gestao_whatsapp_destinatarios", "escopo", "VARCHAR(12) NOT NULL DEFAULT 'EMPRESA'"],
+  // Aba Machine Pay: região (separa offline capital/interior) e horário do ponto.
+  ["maquinas", "regiao", "VARCHAR(10) NOT NULL DEFAULT 'CAPITAL'"],
+  ["maquinas", "horario_funcionamento", "JSONB"],
 ];
 
 export async function garantirColunas() {

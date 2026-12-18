@@ -175,6 +175,21 @@ const Maquina = sequelize.define(
       field: "machine_pay_usr_id",
       comment: "ID da conta/cliente dona do posId no painel Machine Pay",
     },
+    // Aba Machine Pay (monitor dos leitores, mesmo modelo da LK/Manda Bola).
+    // Colunas garantidas no boot por database/garantirColunas.js.
+    regiao: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      defaultValue: "CAPITAL",
+      validate: { isIn: [["CAPITAL", "INTERIOR"]] },
+      comment: "CAPITAL ou INTERIOR: separa os offline por região no monitor Machine Pay",
+    },
+    horarioFuncionamento: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      field: "horario_funcionamento",
+      comment: "Horário do ponto: offline fora dele conta como 'ponto fechado', não falha. null = 24h",
+    },
   },
   {
     tableName: "maquinas",
